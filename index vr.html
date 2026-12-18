@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#100d1c">
+<title>Discord VR Session</title>
+<style>
+:root{color-scheme:dark;--bg:#100d1c;--panel:#1b1630;--line:#352b50;--purple:#8b5cf6;--text:#f5f1ff;--muted:#aaa0bd;--green:#35c987;--red:#f06b78}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0,#302052 0,transparent 55%),var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center;padding:22px}
+main{width:min(100%,480px)}
+.card{background:linear-gradient(160deg,#211a38,#171326);border:1px solid var(--line);border-radius:22px;padding:25px;box-shadow:0 24px 80px #0007}
+.logo{width:58px;height:58px;border-radius:18px;background:#8054e8;display:grid;place-items:center;font-size:29px;margin-bottom:18px}
+h1{font-size:25px;margin:0 0 7px}
+.sub{color:var(--muted);font-size:14px;line-height:1.55;margin:0 0 23px}
+.status{display:flex;align-items:center;gap:11px;background:#100d1c;border:1px solid var(--line);padding:14px;border-radius:13px;margin-bottom:19px}
+.dot{width:10px;height:10px;border-radius:50%;background:#777;flex:none}
+.dot.online{background:var(--green);box-shadow:0 0 13px #35c98799}
+.status small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+label{font-size:13px;color:var(--muted)}
+input{display:block;width:100%;margin-top:8px;background:#100d1c;border:1px solid var(--line);border-radius:11px;padding:13px;color:var(--text);font:inherit;outline:none}
+input:focus{border-color:var(--purple)}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:17px}
+button,.authlink{border:0;border-radius:11px;padding:13px 12px;font:600 14px system-ui;cursor:pointer;text-align:center;text-decoration:none}
+button:disabled{opacity:.5;cursor:wait}
+.start,.authlink{background:var(--purple);color:white}
+.stop{background:#342238;color:#ffb7c0;border:1px solid #593344}
+.auth{display:none;border-top:1px solid var(--line);margin-top:21px;padding-top:19px}
+.auth.show{display:block}
+.auth p,.message{font-size:13px;color:var(--muted);line-height:1.5}
+.authlink{display:inline-block;margin:7px 0 4px}
+.message{min-height:20px;margin:15px 0 0;overflow-wrap:anywhere}
+.message.error{color:var(--red)}
+.footer{text-align:center;color:#766d89;font-size:11px;margin:15px 0 0}
+@media(max-width:360px){.card{padding:19px}.actions{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <section class="card">
+    <div class="logo" aria-hidden="true">🥽</div>
+    <h1>Discord VR Session</h1>
+    <p class="sub">Manage your Discord VR session from one simple dashboard.</p>
+
+    <div class="status" role="status" aria-live="polite">
+      <span class="dot" id="statusDot"></span>
+      <div><strong id="statusText">Checking server…</strong><small id="statusDetail">Waiting for connection status</small></div>
+    </div>
+
+    <label for="controlKey">Dashboard control key</label>
+    <input id="controlKey" type="password" autocomplete="current-password" placeholder="Enter your VR control key">
+
+    <div class="actions">
+      <button class="start" id="startBtn" type="button">Start VR Session</button>
+      <button class="stop" id="stopBtn" type="button">Stop Session</button>
+    </div>
+
+    <div class="auth" id="authPanel">
+      <p>Authorization is required for the first session. Open the authorization page, approve access, then paste the complete redirect URL below.</p>
+      <a class="authlink" id="authorizeLink" href="#" target="_blank" rel="noopener noreferrer">Open authorization page</a>
+      <input id="redirectUrl" type="url" placeholder="Paste the full redirect URL">
+      <button class="start" id="completeLoginBtn" type="button" style="width:100%;margin-top:10px">Complete Login & Start</button>
+    </div>
+
+    <p class="message" id="message" aria-live="polite"></p>
+  </section>
+  <p class="footer">VR SESSION CONTROL · PRIVATE DASHBOARD</p>
+</main>
+<script>
+(() => {
+  const el = id => document.getElementById(id);
+  const key = () => el('controlKey').value.trim();
+  const say = (text, error=false) => {
+    el('message').textContent = text;
+    el('message').classList.toggle('error', error);
+  };
+  const status = (online, title, detail='') => {
+    el('statusDot').classList.toggle('online', !!online);
+    el('statusText').textContent = title;
+    el('statusDetail').textContent = detail;
+  };
+  async function request(path, method='GET', data) {
+    const response = await fetch('/api/vr' + path, {
+      method,
+      headers: {'X-VR-Control-Key':key(), ...(data ? {'Content-Type':'application/json'} : {})},
+      ...(data ? {body:JSON.stringify(data)} : {})
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+    return result;
+  }
+  async function refresh() {
+    if (!key()) { status(false,'Enter control key','Dashboard is ready'); return; }
+    try {
+      const s = await request('/status');
+      status(s.running, s.running ? 'VR Session Active' : s.authenticated ? 'Authorized · Session stopped' : 'Not authorized', s.error || (s.running ? 'Connected to VR session' : 'No active VR session'));
+    } catch(e) {
+      status(false, e.message === 'Unauthorized' ? 'Invalid control key' : 'Server unavailable', 'Could not read session status');
+    }
+  }
+  el('startBtn').addEventListener('click', async () => {
+    if (!key()) return say('Enter your dashboard control key first.',true);
+    el('startBtn').disabled = true; say('Starting VR session…');
+    try {
+      const result = await request('/start','POST',{});
+      if (result.authorizationUrl) {
+        el('authorizeLink').href = result.authorizationUrl;
+        el('authPanel').classList.add('show');
+        status(false,'Waiting for authorization','Approve access in the opened page');
+        say('Authorization required. Open the link below.');
+      } else {
+        el('authPanel').classList.remove('show');
+        status(true,'VR Session Active','Connected');
+        say(result.message || 'VR session started.');
+      }
+    } catch(e) { say(e.message,true); }
+    finally { el('startBtn').disabled = false; }
+  });
+  el('completeLoginBtn').addEventListener('click', async () => {
+    const redirectUrl = el('redirectUrl').value.trim();
+    if (!key()) return say('Enter your dashboard control key first.',true);
+    if (!redirectUrl) return say('Paste the full redirect URL first.',true);
+    el('completeLoginBtn').disabled = true; say('Completing authorization…');
+    try {
+      const result = await request('/login','POST',{redirectUrl});
+      el('authPanel').classList.remove('show');
+      el('redirectUrl').value = '';
+      status(true,'VR Session Active','Connected');
+      say(result.message || 'Login complete. VR session started.');
+    } catch(e) { say(e.message,true); }
+    finally { el('completeLoginBtn').disabled = false; }
+  });
+  el('stopBtn').addEventListener('click', async () => {
+    if (!key()) return say('Enter your dashboard control key first.',true);
+    el('stopBtn').disabled = true; say('Stopping VR session…');
+    try {
+      const result = await request('/stop','POST',{});
+      status(false,'Session Stopped','Disconnected');
+      el('authPanel').classList.remove('show');
+      say(result.message || 'VR session stopped.');
+    } catch(e) { say(e.message,true); }
+    finally { el('stopBtn').disabled = false; }
+  });
+  el('controlKey').addEventListener('change',refresh);
+  refresh();
+  setInterval(refresh,15000);
+})();
+</script>
+</body>
+</html>
