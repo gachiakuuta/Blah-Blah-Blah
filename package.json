@@ -1,9 +1,8 @@
 {
-  "name": "discord-vr-session-dashboard",
+  "name": "public-discord-vr-session",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Standalone Discord VR Session dashboard with Meta authorization",
   "engines": {
     "node": ">=22.4.0"
   },
@@ -11,6 +10,6 @@
     "start": "node index.mjs"
   },
   "dependencies": {
-    "discord-vr-status": "https://github.com/motaz-darawsha/discord-vr-status/archive/refs/tags/v1.1.1.tar.gz"
+    "discord-vr-status": "github:motaz-darawsha/discord-vr-status#v1.1.1"
   }
 }
