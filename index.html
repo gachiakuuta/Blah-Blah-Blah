@@ -1,311 +1,220 @@
-import http from 'node:http';
-import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { VrStatus } from 'discord-vr-status';
 
-const PORT = Number(process.env.PORT || 3000);
-const HOST = '0.0.0.0';
-const DATA_DIR = path.resolve('./vr-users');
-const COOKIE = 'vr_session';
-const MAX_SESSIONS = 100;
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#100d1c">
+<title>Discord VR Session</title>
+<style>
+:root{color-scheme:dark;--bg:#100d1c;--panel:#1b1630;--line:#352b50;--purple:#8b5cf6;--text:#f5f1ff;--muted:#aaa0bd;--green:#35c987;--red:#f06b78}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0,#302052 0,transparent 55%),var(--bg);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center;padding:22px}
+main{width:min(100%,480px)}
+.card{background:linear-gradient(160deg,#211a38,#171326);border:1px solid var(--line);border-radius:22px;padding:25px;box-shadow:0 24px 80px #0007}
+.logo{width:58px;height:58px;border-radius:18px;background:#8054e8;display:grid;place-items:center;font-size:29px;margin-bottom:18px}
+h1{font-size:25px;margin:0 0 7px}
+.sub{color:var(--muted);font-size:14px;line-height:1.55;margin:0 0 23px}
+.status{display:flex;align-items:center;gap:11px;background:#100d1c;border:1px solid var(--line);padding:14px;border-radius:13px;margin-bottom:19px}
+.dot{width:10px;height:10px;border-radius:50%;background:#777;flex:none}
+.dot.online{background:var(--green);box-shadow:0 0 13px #35c98799}
+.status small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+button,.authlink{border:0;border-radius:11px;padding:13px 12px;font:600 14px system-ui;cursor:pointer;text-align:center;text-decoration:none}
+button:disabled{opacity:.5;cursor:wait}
+.start,.authlink{background:var(--purple);color:white}
+.stop{background:#342238;color:#ffb7c0;border:1px solid #593344}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:17px}
+input{display:block;width:100%;margin-top:8px;background:#100d1c;border:1px solid var(--line);border-radius:11px;padding:13px;color:var(--text);font:inherit;outline:none}
+input:focus{border-color:var(--purple)}
+.auth{display:none;border-top:1px solid var(--line);margin-top:21px;padding-top:19px}
+.auth.show{display:block}
+.auth p,.message{font-size:13px;color:var(--muted);line-height:1.5}
+.authlink{display:inline-block;margin:7px 0 4px}
+.message{min-height:20px;margin:15px 0 0;overflow-wrap:anywhere}
+.message.error{color:var(--red)}
+.footer{text-align:center;color:#766d89;font-size:11px;margin:15px 0 0}
+@media(max-width:360px){.card{padding:19px}.actions{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<section class="card">
+  <div class="logo" aria-hidden="true">🥽</div>
+  <h1>Discord VR Session</h1>
+  <p class="sub">Connect your Meta account and manage your personal Discord VR session.</p>
 
-const sessions = new Map();
+  <div class="status" role="status" aria-live="polite">
+    <span class="dot" id="statusDot"></span>
+    <div>
+      <strong id="statusText">Connecting...</strong>
+      <small id="statusDetail">Checking your session</small>
+    </div>
+  </div>
 
-function json(res, code, data) {
-  res.writeHead(code, {
-    'Content-Type': 'application/json',
-    'Cache-Control': 'no-store'
-  });
-  res.end(JSON.stringify(data));
-}
+  <div class="actions">
+    <button class="start" id="startBtn" type="button">Start VR Session</button>
+    <button class="stop" id="stopBtn" type="button">Stop Session</button>
+  </div>
 
-function cookieValue(req) {
-  const cookies = Object.fromEntries(
-    (req.headers.cookie || '').split(';').map(v => {
-      const i = v.indexOf('=');
-      return i < 0 ? ['', ''] : [
-        v.slice(0, i).trim(),
-        v.slice(i + 1).trim()
-      ];
-    })
-  );
-  return cookies[COOKIE] || '';
-}
+  <div class="auth" id="authPanel">
+    <p>Connect your Meta account to authorize your personal VR session. After approval, paste the complete redirect URL below.</p>
 
-async function getUser(req, res) {
-  let id = cookieValue(req);
+    <a class="authlink" id="authorizeLink" href="#" target="_blank" rel="noopener noreferrer">Open Meta Authorization</a>
 
-  if (!/^[a-f0-9]{64}$/.test(id)) {
-    id = crypto.randomBytes(32).toString('hex');
+    <input id="redirectUrl" type="url" placeholder="Paste the full redirect URL">
 
-    res.setHeader(
-      'Set-Cookie',
-      `${COOKIE}=${id}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=2592000`
-    );
-  }
+    <button class="start" id="completeLoginBtn" type="button" style="width:100%;margin-top:10px">
+      Complete Meta Authorization
+    </button>
+  </div>
 
-  let user = sessions.get(id);
+  <p class="message" id="message" aria-live="polite"></p>
+</section>
+<p class="footer">PERSONAL VR SESSION · PRIVATE USER SESSIONS</p>
+</main>
 
-  if (!user) {
-    if (sessions.size >= MAX_SESSIONS) {
-      throw new Error('Server session limit reached. Try again later.');
-    }
+<script>
+(() => {
+  const el = id => document.getElementById(id);
 
-    const hash = crypto.createHash('sha256').update(id).digest('hex');
-    const authFile = path.join(DATA_DIR, `${hash}.json`);
+  let busy = false;
 
-    const vr = new VrStatus({
-      authFile,
-      keepProcessAlive: true,
-      logger: (level, message) =>
-        console.log(`[VR ${level}]`, message)
-    });
-
-    user = {
-      vr,
-      running: false,
-      loginPromise: null,
-      resolveRedirect: null,
-      authorizationUrl: null,
-      error: null
-    };
-
-    vr.on('ready', () => {
-      user.running = true;
-      user.error = null;
-    });
-
-    vr.on('stopped', () => {
-      user.running = false;
-    });
-
-    vr.on('error', error => {
-      user.error = error.message;
-      console.error('[VR]', error.message);
-    });
-
-    sessions.set(id, user);
-  }
-
-  return user;
-}
-
-async function body(req) {
-  let raw = '';
-
-  for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > 12000) throw new Error('Request too large');
-  }
-
-  return raw ? JSON.parse(raw) : {};
-}
-
-function checkOrigin(req) {
-  const origin = req.headers.origin;
-
-  if (!origin) return false;
-
-  try {
-    return new URL(origin).host === req.headers.host;
-  } catch {
-    return false;
-  }
-}
-
-async function start(user) {
-  const state = await user.vr.status();
-
-  if (user.running) {
-    return { message: 'VR session already active.' };
-  }
-
-  if (state.authenticated) {
-    await user.vr.start({ login: false });
-    user.running = true;
-    return { message: 'VR session started.' };
-  }
-
-  if (user.loginPromise) {
-    return { authorizationUrl: user.authorizationUrl };
-  }
-
-  let resolveUrl;
-
-  const urlReady = new Promise(resolve => {
-    resolveUrl = resolve;
-  });
-
-  user.loginPromise = user.vr.login({
-    timeoutMs: 600000,
-
-    onAuthorizeUrl(url) {
-      user.authorizationUrl = url;
-      resolveUrl(url);
-    },
-
-    readRedirectUrl() {
-      return new Promise(resolve => {
-        user.resolveRedirect = resolve;
-      });
-    }
-  });
-
-  user.loginPromise.catch(error => {
-    user.error = error.message;
-    user.loginPromise = null;
-    user.resolveRedirect = null;
-    user.authorizationUrl = null;
-  });
-
-  const authorizationUrl = await Promise.race([
-    urlReady,
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Meta authorization timed out.')), 30000)
-    )
-  ]);
-
-  return {
-    authorizationUrl,
-    message: 'Open Meta authorization and approve access.'
+  const say = (text, error=false) => {
+    el('message').textContent = text;
+    el('message').classList.toggle('error', error);
   };
-}
 
-async function completeLogin(user, redirectUrl) {
-  if (!user.resolveRedirect || !user.loginPromise) {
-    throw new Error('Start authorization first.');
+  const status = (online, title, detail='') => {
+    el('statusDot').classList.toggle('online', !!online);
+    el('statusText').textContent = title;
+    el('statusDetail').textContent = detail;
+  };
+
+  async function request(path, method='GET', data) {
+    const response = await fetch('/api/vr' + path, {
+      method,
+      credentials:'same-origin',
+      headers:data ? {'Content-Type':'application/json'} : {},
+      ...(data ? {body:JSON.stringify(data)} : {})
+    });
+
+    const result = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+      throw new Error(result.error || `Request failed (${response.status})`);
+    }
+
+    return result;
   }
 
-  const parsed = new URL(redirectUrl);
-
-  if (
-    parsed.protocol !== 'https:' ||
-    !(parsed.hostname === 'oculus.com' ||
-      parsed.hostname.endsWith('.oculus.com')) ||
-    !parsed.searchParams.has('code')
-  ) {
-    throw new Error('Invalid Meta redirect URL.');
-  }
-
-  const finish = user.loginPromise;
-  user.resolveRedirect(redirectUrl);
-  user.resolveRedirect = null;
-
-  await finish;
-
-  user.loginPromise = null;
-  user.authorizationUrl = null;
-
-  await user.vr.start({ login: false });
-  user.running = true;
-
-  return { message: 'Meta authorization complete. VR session started.' };
-}
-
-async function stop(user) {
-  if (user.resolveRedirect) {
-    user.resolveRedirect('');
-    user.resolveRedirect = null;
-  }
-
-  if (user.loginPromise) {
+  async function refresh() {
     try {
-      await user.loginPromise;
-    } catch {}
-    user.loginPromise = null;
-  }
+      const s = await request('/status');
 
-  user.authorizationUrl = null;
-
-  if (user.running) {
-    await user.vr.stop();
-  }
-
-  user.running = false;
-
-  return { message: 'Your VR session has stopped.' };
-}
-
-await fs.mkdir(DATA_DIR, { recursive: true });
-
-const server = http.createServer(async (req, res) => {
-  try {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-
-    if (url.pathname === '/') {
-      const html = await fs.readFile('./index.html');
-
-      res.writeHead(200, {
-        'Content-Type': 'text/html; charset=utf-8',
-        'Cache-Control': 'no-store'
-      });
-
-      return res.end(html);
-    }
-
-    if (!url.pathname.startsWith('/api/vr/')) {
-      return json(res, 404, { error: 'Not found' });
-    }
-
-    if (req.method === 'POST' && !checkOrigin(req)) {
-      return json(res, 403, { error: 'Invalid request origin.' });
-    }
-
-    const user = await getUser(req, res);
-
-    if (req.method === 'GET' && url.pathname === '/api/vr/status') {
-      const state = await user.vr.status();
-
-      return json(res, 200, {
-        running: user.running,
-        authenticated: !!state.authenticated,
-        authorizationUrl: user.authorizationUrl,
-        error: user.error
-      });
-    }
-
-    if (req.method === 'POST') {
-      const data = await body(req);
-
-      if (url.pathname === '/api/vr/start') {
-        return json(res, 200, await start(user));
+      if (s.authorizationUrl) {
+        el('authorizeLink').href = s.authorizationUrl;
+        el('authPanel').classList.add('show');
       }
 
-      if (url.pathname === '/api/vr/login') {
-        return json(
-          res,
-          200,
-          await completeLogin(user, String(data.redirectUrl || ''))
-        );
+      if (s.running) {
+        status(true,'VR Session Active','Your session is connected');
+      } else if (s.authenticated) {
+        status(false,'Authorized · Session stopped','Your Meta account is connected');
+      } else {
+        status(false,'Not authorized','Connect your Meta account to continue');
       }
 
-      if (url.pathname === '/api/vr/stop') {
-        return json(res, 200, await stop(user));
-      }
+      if (s.error) say(s.error,true);
+
+    } catch(error) {
+      status(false,'Server unavailable','Could not connect to VR server');
+      say(error.message,true);
     }
-
-    return json(res, 404, { error: 'API route not found.' });
-
-  } catch (error) {
-    console.error('[SERVER]', error.message);
-    return json(res, 400, { error: error.message });
   }
-});
 
-server.listen(PORT, HOST, () => {
-  console.log(`VR Dashboard running on port ${PORT}`);
-});
+  el('startBtn').addEventListener('click', async () => {
+    if (busy) return;
 
-async function shutdown() {
-  for (const user of sessions.values()) {
+    busy = true;
+    el('startBtn').disabled = true;
+    say('Starting your VR session...');
+
     try {
-      await stop(user);
-    } catch {}
-  }
+      const result = await request('/start','POST',{});
 
-  server.close(() => process.exit(0));
-}
+      if (result.authorizationUrl) {
+        el('authorizeLink').href = result.authorizationUrl;
+        el('authPanel').classList.add('show');
+        status(false,'Waiting for Meta Authorization','Approve access to continue');
+        say('Open Meta Authorization and approve access.');
+      } else {
+        el('authPanel').classList.remove('show');
+        say(result.message || 'VR session started.');
+        await refresh();
+      }
+    } catch(error) {
+      say(error.message,true);
+    } finally {
+      busy = false;
+      el('startBtn').disabled = false;
+    }
+  });
 
-process.once('SIGTERM', shutdown);
-process.once('SIGINT', shutdown);
+  el('completeLoginBtn').addEventListener('click', async () => {
+    if (busy) return;
+
+    const redirectUrl = el('redirectUrl').value.trim();
+
+    if (!redirectUrl) {
+      return say('Paste the complete Meta redirect URL first.',true);
+    }
+
+    busy = true;
+    el('completeLoginBtn').disabled = true;
+    say('Completing Meta Authorization...');
+
+    try {
+      const result = await request('/login','POST',{redirectUrl});
+
+      el('authPanel').classList.remove('show');
+      el('redirectUrl').value = '';
+
+      say(result.message || 'Authorization complete.');
+      await refresh();
+
+    } catch(error) {
+      say(error.message,true);
+    } finally {
+      busy = false;
+      el('completeLoginBtn').disabled = false;
+    }
+  });
+
+  el('stopBtn').addEventListener('click', async () => {
+    if (busy) return;
+
+    busy = true;
+    el('stopBtn').disabled = true;
+    say('Stopping your VR session...');
+
+    try {
+      const result = await request('/stop','POST',{});
+
+      el('authPanel').classList.remove('show');
+      say(result.message || 'Your VR session stopped.');
+      await refresh();
+
+    } catch(error) {
+      say(error.message,true);
+    } finally {
+      busy = false;
+      el('stopBtn').disabled = false;
+    }
+  });
+
+  refresh();
+  setInterval(refresh,15000);
+})();
+</script>
+</body>
+</html>
